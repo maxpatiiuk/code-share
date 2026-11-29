@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Web Commander Focus Helper",
+  "version": "1.0.1",
+  "description": "Enables Web Commander's opt-in focus emulation for VS Code tabs.",
+  "permissions": ["debugger", "storage"],
+  "host_permissions": ["*://vscode.localhost/*", "*://vscode.dev/*"],
+  "background": {
+    "service_worker": "src/ui/focus-helper/background.js",
+    "type": "module"
+  }
+}

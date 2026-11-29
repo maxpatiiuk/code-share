@@ -1,3 +1,5 @@
+import { isVsCodeTab } from './vscode-tabs.js';
+
 export const displayOrder = [
   { width: 2560, height: 1440 },
   { width: 1920, height: 1080 },
@@ -343,14 +345,6 @@ export async function rearrangeTabs(windows, displays) {
     );
     await enterFullscreen(destination.window);
   }
-}
-
-/** @param {chrome.tabs.Tab} tab */
-function isVsCodeTab(tab) {
-  const url = tab.pendingUrl ?? tab.url;
-  if (!url) return false;
-  const hostname = new URL(url).hostname;
-  return hostname === 'vscode.localhost' || hostname === 'vscode.dev';
 }
 
 /** @param {chrome.tabs.Tab} tab */

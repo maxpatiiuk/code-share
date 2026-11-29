@@ -5,6 +5,7 @@
   "description": "Personal keyboard navigation, website customizations, and a New Tab scratchpad.",
   "permissions": [
     "activeTab",
+    "debugger",
     "scripting",
     "storage",
     "system.display",
@@ -19,6 +20,9 @@
     "newtab": "src/new-tab/index.html"
   },
   "commands": {
+    "toggle-vscode-focus": {
+      "description": "Toggle VS Code background focus emulation"
+    },
     "toggle-nav": {
       "suggested_key": {
         "default": "Alt+K",

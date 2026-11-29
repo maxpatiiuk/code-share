@@ -1,4 +1,5 @@
 import './tab-management.js';
+import './focus-emulation.js';
 
 chrome.commands.onCommand.addListener((command) => {
   if (command === 'toggle-nav') {
