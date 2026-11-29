@@ -1,3 +1,4 @@
-html {
+/** Disable Chrome's auto-dark-mode flag for slide content */
+.SlideView {
   color-scheme: white only;
 }
