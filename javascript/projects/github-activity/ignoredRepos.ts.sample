@@ -1,0 +1,5 @@
+import type { IgnoredRepos } from './index.ts';
+
+export const ignoredRepos: IgnoredRepos = {
+  // 'github.com': ['owner/repo'],
+};

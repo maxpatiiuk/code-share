@@ -10,6 +10,7 @@
     "noUncheckedIndexedAccess": true,
     "module": "nodenext",
     "moduleResolution": "nodenext",
+    "allowImportingTsExtensions": true,
     "noUncheckedSideEffectImports": true,
     "resolveJsonModule": true,
     "types": ["@types/node"],

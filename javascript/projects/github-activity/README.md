@@ -5,6 +5,14 @@ generated.
 
 Supports combining activity from both github.com and enterprise:
 
+Before running, create and update your repositories ignore list:
+
 ```sh
-n javascript/projects/github-activity/index.ts github-enterprise.com github.com | pbcopy
+cp ignoredRepos.ts.sample ignoredRepos.ts
+```
+
+Running:
+
+```sh
+node javascript/projects/github-activity/index.ts github-enterprise.com github.com | pbcopy
 ```

@@ -1,13 +1,17 @@
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ignoredRepos } from './ignoredRepos.ts';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 
-// --- Configuration ---
+export type IgnoredRepos = Readonly<
+  Record<string, readonly `${string}/${string}`[]>
+>;
+
 // Less activity, and smaller API limit
 const githubSearchLimit = 100;
 // GitHub Enterprise has no API limit. 300 wasn't enough some weeks
@@ -127,13 +131,39 @@ async function fetchSearchResults(
   SEARCH_LIMIT: number
 ): Promise<GithubItem[]> {
   const fields = 'number,title,url,repository,author,assignees,createdAt,state';
-  const cmd = `gh search issues --involves ${currentUser} --sort updated --include-prs --limit  ${SEARCH_LIMIT} --json ${fields}`;
+  const reposToIgnore = ignoredRepos[host] ?? [];
+  const excludeQuery =
+    reposToIgnore.length > 0
+      ? ['--', ...reposToIgnore.map((repo) => `-repo:${repo}`)]
+      : [];
 
   try {
-    const { stdout } = await execAsync(cmd, {
-      env: { ...process.env, GH_HOST: host },
-    });
-    return JSON.parse(stdout) as GithubItem[];
+    const { stdout } = await execFileAsync(
+      'gh',
+      [
+        'search',
+        'issues',
+        '--involves',
+        currentUser,
+        '--sort',
+        'updated',
+        '--include-prs',
+        '--limit',
+        String(SEARCH_LIMIT),
+        '--json',
+        fields,
+        ...excludeQuery,
+      ],
+      { env: { ...process.env, GH_HOST: host } }
+    );
+    const items = JSON.parse(stdout) as GithubItem[];
+    if (reposToIgnore.length === 0) {
+      return items;
+    }
+    const ignoredSet = new Set(reposToIgnore.map((repo) => repo.toLowerCase()));
+    return items.filter(
+      (item) => !ignoredSet.has(item.repository.nameWithOwner.toLowerCase())
+    );
   } catch (err) {
     console.error(`Failed to fetch search results`, err);
     return [];
@@ -247,9 +277,11 @@ function printItem(item: GithubItem, currentUser: string): void {
 
 async function getCurrentUser(host: string): Promise<string> {
   try {
-    const { stdout } = await execAsync(`gh api user --jq ".login"`, {
-      env: { ...process.env, GH_HOST: host },
-    });
+    const { stdout } = await execFileAsync(
+      'gh',
+      ['api', '--method', 'GET', 'user', '--jq', '.login'],
+      { env: { ...process.env, GH_HOST: host } }
+    );
     return stdout.trim();
   } catch (e) {
     console.error('Could not get current user. Are you logged in?');

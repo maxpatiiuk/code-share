@@ -4,4 +4,5 @@ node_modules/
 /javascript/projects/github-activity/activity-state.json
 /javascript/projects/web-commander/src/private-scripts
 /javascript/projects/github-activity/activity-state.*.json
+/javascript/projects/github-activity/ignoredRepos.ts
 /javascript/projects/web-commander/src/ui/rules.js
