@@ -89,6 +89,12 @@
       "run_at": "document_start"
     },
     {
+      "matches": ["https://*.vscode-cdn.net/*/fake.html*"],
+      "css": ["src/scripts/vscode.dev/markdown-editor.css"],
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
       "matches": ["http://vscode.localhost/*", "https://vscode.dev/"],
       "js": ["src/scripts/vscode.dev/notifications.js"],
       "world": "MAIN",

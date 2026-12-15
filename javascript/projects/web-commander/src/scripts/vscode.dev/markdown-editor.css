@@ -1,0 +1,4 @@
+/* Workaround for https://github.com/microsoft/vscode/issues/334767 */
+.md-editor.md-focused .md-cursor {
+  animation: none !important;
+}
