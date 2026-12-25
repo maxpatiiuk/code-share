@@ -8,124 +8,178 @@ export const displayOrder = [
 /** @typedef {'left' | 'down' | 'up' | 'right'} Direction */
 /** @typedef {{ left?: number, top?: number, width?: number, height?: number }} Rectangle */
 
+/** @type {Map<string, {direction: Direction, betweenWindows: boolean}>} */
+const moveCommands = new Map([
+  ['move-tab-left', { direction: 'left', betweenWindows: false }],
+  ['move-tab-left-alternate', { direction: 'left', betweenWindows: false }],
+  ['move-tab-right', { direction: 'right', betweenWindows: false }],
+  ['move-tab-right-alternate', { direction: 'right', betweenWindows: false }],
+  ['move-tab-window-left', { direction: 'left', betweenWindows: true }],
+  ['move-tab-window-down', { direction: 'down', betweenWindows: true }],
+  ['move-tab-window-up', { direction: 'up', betweenWindows: true }],
+  ['move-tab-window-right', { direction: 'right', betweenWindows: true }],
+]);
+
 /** @type {TabHistory} */
 let history = { recent: [], cycle: undefined, current: undefined };
+/** @type {Set<number>} */
+const regularTabIds = new Set();
+/** @type {number[]} */
+let savedRecent = [];
 let pending = restoreHistory();
 
+chrome.runtime.onStartup.addListener(() =>
+  enqueue(async () => {
+    history = { recent: [], cycle: undefined, current: undefined };
+    regularTabIds.clear();
+    await recordForeground();
+  })
+);
 chrome.tabs.onActivated.addListener(() => enqueue(recordForeground));
 chrome.windows.onFocusChanged.addListener(() => enqueue(recordForeground));
 chrome.tabs.onRemoved.addListener((tabId) =>
   enqueue(async () => {
+    regularTabIds.delete(tabId);
     history.recent = history.recent.filter((id) => id !== tabId);
     history.cycle = history.cycle?.filter((id) => id !== tabId);
     await recordForeground();
   })
 );
 
-chrome.runtime.onMessage.addListener((message, sender) => {
-  const tabId = sender.tab?.id;
-  if (
-    tabId === undefined ||
-    ![
-      'cycle-tabs',
-      'select-vscode-tab',
-      'tab-interaction',
-      'rearrange-tabs',
-      'move-tab',
-    ].includes(message?.action)
-  )
-    return;
+chrome.commands.onCommand.addListener((command, tab) => {
+  const move = moveCommands.get(command);
+  const vscodeSlot = /^select-vscode-tab-([1-9])$/.exec(command)?.[1];
+  const rearrange = command === 'rearrange-tabs';
+  const cycle =
+    command === 'cycle-tabs-backward'
+      ? 1
+      : command === 'cycle-tabs-forward'
+      ? -1
+      : undefined;
+  if (!move && !vscodeSlot && !rearrange && cycle === undefined) return;
 
   enqueue(async () => {
-    const windows = await chrome.windows.getAll({
-      populate: true,
-      windowTypes: ['normal'],
-    });
+    const windows = await getNormalWindows();
+    if (vscodeSlot) {
+      await selectVsCodeTab(windows, Number(vscodeSlot) - 1);
+      return;
+    }
+    const source =
+      windows.find((window) => window.focused) ??
+      windows.find((window) => window.id === tab?.windowId) ??
+      (await chrome.windows.getLastFocused({
+        populate: true,
+        windowTypes: ['normal'],
+      }));
+    const foreground = source.tabs?.find((candidate) => candidate.active);
+    if (foreground?.id === undefined) {
+      throw new Error('Web Commander: tab command needs an active browser tab.');
+    }
+
+    if (cycle !== undefined) {
+      await cycleTabs(foreground.id, foreground.incognito, cycle);
+      return;
+    }
+
+    const matchingWindows = windows.filter(
+      (window) => window.incognito === foreground.incognito
+    );
+    if (move) {
+      await moveCurrentTab(
+        foreground,
+        matchingWindows,
+        move.direction,
+        move.betweenWindows
+      );
+    } else {
+      await rearrangeTabs(matchingWindows, await orderedDisplays());
+    }
+    await activateTab(foreground.id);
+    commit(foreground.id, foreground.incognito);
+  });
+});
+
+chrome.runtime.onMessage.addListener((message, sender) => {
+  const tabId = sender.tab?.id;
+  if (tabId === undefined || message?.action !== 'tab-interaction') return;
+
+  enqueue(async () => {
+    const windows = await getNormalWindows();
     const foreground = windows
       .find((window) => window.focused)
       ?.tabs?.find((tab) => tab.active);
-    if (foreground?.id !== tabId) return;
-
-    if (
-      message.action === 'move-tab' &&
-      ['left', 'down', 'up', 'right'].includes(message.direction)
-    ) {
-      await moveCurrentTab(
-        foreground,
-        windows.filter((window) => window.incognito === foreground.incognito),
-        message.direction,
-        message.betweenWindows === true
-      );
-      await activateTab(tabId);
-      commit(tabId);
-    } else if (message.action === 'rearrange-tabs') {
-      await rearrangeTabs(
-        windows.filter((window) => window.incognito === foreground.incognito),
-        await orderedDisplays()
-      );
-      await activateTab(tabId);
-      commit(tabId);
-    } else if (message.action === 'cycle-tabs') {
-      await cycleTabs(tabId, message.reverse === true ? -1 : 1);
-    } else if (
-      message.action === 'select-vscode-tab' &&
-      Number.isInteger(message.index) &&
-      message.index >= 0 &&
-      message.index < 9
-    ) {
-      await selectVsCodeTab(windows, message.index);
-    } else if (message.action === 'tab-interaction') {
-      commit(tabId);
-    }
+    if (foreground?.id === tabId) commit(tabId, foreground.incognito);
   });
 });
+
+function getNormalWindows() {
+  return chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+}
 
 /** @param {() => Promise<void>} operation */
 function enqueue(operation) {
   pending = pending
     .then(async () => {
       await operation();
-      await chrome.storage.session.set({ tabHistory: history });
+      await saveHistory();
     })
     .catch(console.error);
 }
 
+async function saveHistory() {
+  await chrome.storage.session.set({ tabHistory: history });
+  const recentTabIds = history.recent.filter((id) => regularTabIds.has(id));
+  if (
+    recentTabIds.length !== savedRecent.length ||
+    recentTabIds.some((id, index) => id !== savedRecent[index])
+  ) {
+    await chrome.storage.local.set({ recentTabIds });
+    savedRecent = recentTabIds;
+  }
+}
+
 async function restoreHistory() {
-  const { tabHistory } = await chrome.storage.session.get('tabHistory');
-  if (tabHistory) history = tabHistory;
-  const tabs = await chrome.tabs.query({});
+  const [{ tabHistory }, { recentTabIds = [] }, tabs] = await Promise.all([
+    chrome.storage.session.get('tabHistory'),
+    chrome.storage.local.get('recentTabIds'),
+    chrome.tabs.query({}),
+    chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }),
+  ]);
+  savedRecent = recentTabIds;
   const openIds = new Set(tabs.map((tab) => tab.id));
+  for (const tab of tabs) {
+    if (!tab.incognito && tab.id !== undefined) regularTabIds.add(tab.id);
+  }
+  if (tabHistory) history = tabHistory;
+  else history.recent = savedRecent.filter((id) => regularTabIds.has(id));
   history.recent = history.recent.filter((id) => openIds.has(id));
   history.cycle = history.cycle?.filter((id) => openIds.has(id));
   await recordForeground();
 }
 
 async function recordForeground() {
-  const windows = await chrome.windows.getAll({
-    populate: true,
-    windowTypes: ['normal'],
-  });
+  const windows = await getNormalWindows();
   const tab = windows
     .find((window) => window.focused)
     ?.tabs?.find((candidate) => candidate.active);
-  if (tab?.id !== undefined && tab.id !== history.current) commit(tab.id);
+  if (tab?.id !== undefined && tab.id !== history.current)
+    commit(tab.id, tab.incognito);
 }
 
-/** @param {number} tabId */
-function commit(tabId) {
+/** @param {number} tabId @param {boolean} incognito */
+function commit(tabId, incognito) {
+  if (!incognito) regularTabIds.add(tabId);
   history.recent = [tabId, ...history.recent.filter((id) => id !== tabId)];
   history.current = tabId;
   history.cycle = undefined;
 }
 
-/** @param {number} tabId @param {number} direction */
-async function cycleTabs(tabId, direction) {
-  if (!history.recent.includes(tabId)) commit(tabId);
+/** @param {number} tabId @param {boolean} incognito @param {number} direction */
+async function cycleTabs(tabId, incognito, direction) {
+  if (!history.recent.includes(tabId)) commit(tabId, incognito);
   history.cycle ??= [...history.recent];
   const cycle = history.cycle;
-  const index =
-    (cycle.indexOf(tabId) + direction + cycle.length) % cycle.length;
-  const target = cycle[index];
+  const target = cycle[cycle.indexOf(tabId) + direction];
   if (target !== undefined && target !== tabId) await activateTab(target);
 }
 
@@ -237,7 +291,7 @@ async function selectVsCodeTab(windows, index) {
   const target = tabs[index];
   if (target?.id === undefined) return;
   await activateTab(target.id);
-  commit(target.id);
+  commit(target.id, target.incognito);
 }
 
 /** @param {chrome.windows.Window[]} windows @param {chrome.system.display.DisplayUnitInfo[]} displays */

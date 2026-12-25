@@ -19,7 +19,7 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
       width: 1728,
       height: 1117,
       tabs: [
-        { id: 1, windowId: 1, active: true, url: 'https://example.com/' },
+        { id: 1, windowId: 1, active: true, url: 'chrome://extensions/' },
         {
           id: 2,
           windowId: 1,
@@ -62,6 +62,7 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
   const tabs = () => windows.flatMap((window) => window.tabs);
   let stored = {};
   globalThis.chrome = {
+    commands: { onCommand: event('command') },
     tabs: {
       onActivated: event('activated'),
       onRemoved: event('removed'),
@@ -79,6 +80,7 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
     windows: {
       onFocusChanged: event('focused'),
       getAll: async () => windows,
+      getLastFocused: async () => windows[0],
       update: async (id) => {
         for (const window of windows) window.focused = window.id === id;
         listeners.focused();
@@ -99,10 +101,15 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   const activeId = () =>
     windows.find((window) => window.focused).tabs.find((tab) => tab.active).id;
-  const message = async (action, values = {}) => {
-    listeners.message({ action, ...values }, { tab: { id: activeId() } });
+  const message = async (action) => {
+    listeners.message({ action }, { tab: { id: activeId() } });
     await flush();
   };
+  const command = async (name) => {
+    listeners.command(name);
+    await flush();
+  };
+  const selectVsCode = (slot) => command(`select-vscode-tab-${slot}`);
   const visit = async (id) => {
     const tab = await chrome.tabs.update(id);
     await chrome.windows.update(tab.windowId);
@@ -111,46 +118,51 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
   await flush();
   await visit(2);
   await visit(3);
-  await message('cycle-tabs');
+  await command('cycle-tabs-forward');
+  assert.equal(activeId(), 3);
+  await command('cycle-tabs-backward');
   assert.equal(activeId(), 2);
-  await message('cycle-tabs');
+  await command('cycle-tabs-backward');
   assert.equal(activeId(), 1);
-  await message('cycle-tabs', { reverse: true });
+  await command('cycle-tabs-backward');
+  assert.equal(activeId(), 1);
+  windows[0].focused = false;
+  await command('cycle-tabs-forward');
   assert.equal(activeId(), 2);
   await message('tab-interaction');
   assert.deepEqual(stored.tabHistory.recent, [2, 3, 1]);
-  await message('cycle-tabs');
+  await command('cycle-tabs-backward');
   assert.equal(activeId(), 3);
   await import('../src/ui/tab-management.js?restart');
   await flush();
-  await message('cycle-tabs');
+  await command('cycle-tabs-backward');
   assert.equal(activeId(), 1);
-  await message('cycle-tabs', { reverse: true });
+  await command('cycle-tabs-forward');
   assert.equal(activeId(), 3);
 
-  await message('select-vscode-tab', { index: 0 });
+  await selectVsCode(1);
   assert.equal(activeId(), 5);
   assert.deepEqual(stored.tabHistory.recent, [5, 2, 3, 1]);
   displays[0].id = 'changed-macbook-id';
   displays[1].id = 'changed-dell-id';
   displays[1].workArea.height -= 32;
-  await message('select-vscode-tab', { index: 0 });
+  await selectVsCode(1);
   assert.equal(activeId(), 5);
-  await message('select-vscode-tab', { index: 1 });
+  await selectVsCode(2);
   assert.equal(activeId(), 2);
-  await message('select-vscode-tab', { index: 2 });
+  await selectVsCode(3);
   assert.equal(activeId(), 3);
-  await message('select-vscode-tab', { index: 3 });
+  await selectVsCode(9);
   assert.equal(activeId(), 3);
   windows[0].tabs = windows[0].tabs.filter((tab) => tab.id !== 2);
   listeners.removed(2);
   await flush();
-  await message('cycle-tabs');
+  await command('cycle-tabs-backward');
   assert.equal(activeId(), 5);
   displays.pop();
   windows[1].left = 1920;
   windows[1].top = -143;
-  await message('select-vscode-tab', { index: 0 });
+  await selectVsCode(1);
   assert.equal(activeId(), 3);
 
   windows[0].left = 2560;
@@ -204,19 +216,20 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
     }
   );
   for (const [index, tabId] of [6, 7, 5, 3].entries()) {
-    await message('select-vscode-tab', { index });
+    await selectVsCode(index + 1);
     assert.equal(activeId(), tabId);
   }
   displays[0].bounds.left = -2560;
   displays[2].bounds.left = 0;
   windows[1].left = -2560;
   windows[2].left = 0;
-  await message('select-vscode-tab', { index: 0 });
+  await visit(1);
+  await selectVsCode(1);
   assert.equal(activeId(), 5);
   delete globalThis.chrome;
 });
 
-test('physical Option keys work in editors and input commits only once per visit', async () => {
+test('page actions report input once per visit without intercepting shortcuts', async () => {
   const listeners = {};
   const messages = [];
   const target = (prefix) => ({
@@ -225,6 +238,13 @@ test('physical Option keys work in editors and input commits only once per visit
     },
   });
   const document = { ...target('document'), visibilityState: 'visible' };
+  const chrome = {
+    runtime: {
+      id: 'web-commander',
+      sendMessage: (message) =>
+        messages.push(JSON.parse(JSON.stringify(message))),
+    },
+  };
   class MouseEvent {}
   runInNewContext(
     await readFile(
@@ -235,23 +255,12 @@ test('physical Option keys work in editors and input commits only once per visit
       window: target('window'),
       document,
       MouseEvent,
-      chrome: {
-        runtime: {
-          sendMessage: (message) =>
-            messages.push(JSON.parse(JSON.stringify(message))),
-        },
-      },
+      chrome,
     }
   );
-  const key = (code, values = {}) => {
+  const key = (key, values = {}) => {
     const event = {
-      code,
-      key: 'a',
-      altKey: true,
-      ctrlKey: false,
-      metaKey: false,
-      shiftKey: false,
-      repeat: false,
+      key,
       isTrusted: true,
       prevented: false,
       stopped: false,
@@ -266,65 +275,21 @@ test('physical Option keys work in editors and input commits only once per visit
     listeners['window:keydown'](event);
     return event;
   };
-  for (const [index, code] of [
-    'KeyZ',
-    'KeyX',
-    'KeyC',
-    'KeyV',
-    'KeyB',
-    'KeyN',
-    'KeyM',
-    'Comma',
-    'Period',
-  ].entries()) {
-    const event = key(code, {
-      key: 'macOS Option character',
-      target: { tagName: 'TEXTAREA' },
-    });
-    assert.equal(event.prevented, true);
-    assert.equal(event.stopped, true);
-    assert.deepEqual(messages.at(-1), { action: 'select-vscode-tab', index });
-  }
-  key('KeyI');
-  assert.deepEqual(messages.at(-1), { action: 'cycle-tabs', reverse: false });
-  key('KeyI', { shiftKey: true });
-  assert.deepEqual(messages.at(-1), { action: 'cycle-tabs', reverse: true });
-  const rearrange = key('KeyI', { ctrlKey: true, metaKey: true });
-  assert.equal(rearrange.prevented, true);
-  assert.equal(rearrange.stopped, true);
-  assert.deepEqual(messages.at(-1), { action: 'rearrange-tabs' });
-  for (const [code, direction, windowDirection] of [
-    ['KeyN', 'left', 'left'],
-    ['KeyM', 'left', 'down'],
-    ['Comma', 'right', 'up'],
-    ['Period', 'right', 'right'],
-  ]) {
-    const event = key(code, { ctrlKey: true });
-    assert.equal(event.prevented, true);
-    assert.deepEqual(messages.at(-1), {
-      action: 'move-tab',
-      direction,
-      betweenWindows: false,
-    });
-    key(code, { ctrlKey: true, metaKey: true });
-    assert.deepEqual(messages.at(-1), {
-      action: 'move-tab',
-      direction: windowDirection,
-      betweenWindows: true,
-    });
-  }
-  const count = messages.length;
-  key('KeyN', { ctrlKey: true, repeat: true });
-  key('KeyI', { ctrlKey: true, metaKey: true, repeat: true });
-  key('KeyI', { repeat: true });
-  key('AltLeft', { key: 'Alt' });
-  key('ShiftLeft', { key: 'Shift' });
-  key('KeyI', { isTrusted: false });
-  assert.equal(messages.length, count);
-  key('KeyA', { altKey: false });
-  key('KeyB', { altKey: false });
-  assert.equal(messages.length, count + 1);
-  assert.deepEqual(messages.at(-1), { action: 'tab-interaction' });
+  key('Alt');
+  key('Shift');
+  key('i', { isTrusted: false });
+  assert.equal(messages.length, 0);
+  const shortcut = key('i', {
+    code: 'KeyI',
+    ctrlKey: true,
+    altKey: true,
+    metaKey: true,
+    shiftKey: false,
+  });
+  assert.equal(shortcut.prevented, false);
+  assert.equal(shortcut.stopped, false);
+  key('b');
+  assert.deepEqual(messages, [{ action: 'tab-interaction' }]);
   listeners['document:visibilitychange']();
   const movement = Object.assign(new MouseEvent(), {
     type: 'pointermove',
@@ -333,13 +298,33 @@ test('physical Option keys work in editors and input commits only once per visit
     movementY: 0,
   });
   listeners['window:pointermove'](movement);
-  assert.equal(messages.length, count + 1);
+  assert.equal(messages.length, 1);
   movement.movementX = 1;
   listeners['window:pointermove'](movement);
-  assert.equal(messages.length, count + 2);
-  key('KeyI');
+  assert.equal(messages.length, 2);
   listeners['window:wheel']({ type: 'wheel', isTrusted: true });
-  assert.deepEqual(messages.at(-1), { action: 'tab-interaction' });
+  assert.equal(messages.length, 2);
+
+  const closeTab = listeners['document:@maxpatiiuk/web-commander:close-tab'];
+  closeTab();
+  assert.deepEqual(messages.at(-1), { action: 'close-tab' });
+
+  const lastMessageCount = messages.length;
+  for (const runtime of [
+    undefined,
+    {
+      sendMessage() {
+        throw new Error('Extension context invalidated.');
+      },
+    },
+  ]) {
+    chrome.runtime = runtime;
+    listeners['document:visibilitychange']();
+    key('i');
+    listeners['window:wheel']({ type: 'wheel', isTrusted: true });
+    closeTab();
+    assert.equal(messages.length, lastMessageCount);
+  }
 });
 
 test('rearranging and directional moves preserve groups, fullscreen placement, and private boundaries', async () => {
@@ -347,7 +332,6 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   /** @typedef {{ id: number, left: number, top: number, width: number, height: number, state: string, tabs: MockTab[], focused: boolean, incognito: boolean }} MockWindow */
   /** @typedef {{ left: number, top: number, width: number, height: number }} Bounds */
   /** @typedef {{ id: string, bounds: Bounds, workArea: Bounds }} MockDisplay */
-  /** @typedef {(message: { action: string, direction?: string, betweenWindows?: boolean }, sender: { tab: { id: number } }) => void} MessageListener */
   const displays = [0, 1000, 2000].map((left, index) => ({
     id: String(index),
     bounds: { left, top: 0, width: 1000, height: 800 },
@@ -361,8 +345,8 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   const updates = [];
   /** @type {number[]} */
   const groupsMoved = [];
-  /** @type {MessageListener} */
-  let receiveMessage = () => {};
+  /** @type {(command: string) => void} */
+  let receiveCommand = () => {};
   /** @param {number} id */
   const makeTab = (id, code = false, groupId = -1) => ({
     id,
@@ -422,6 +406,14 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   };
   const noopEvent = { addListener() {} };
   const browserApi = {
+    commands: {
+      onCommand: {
+        /** @param {(command: string) => void} listener */
+        addListener(listener) {
+          receiveCommand = listener;
+        },
+      },
+    },
     tabs: {
       onActivated: noopEvent,
       onRemoved: noopEvent,
@@ -483,6 +475,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
     windows: {
       onFocusChanged: noopEvent,
       getAll: async () => windows,
+      getLastFocused: async () => windows[0],
       /** @param {number} id @param {Partial<MockWindow>} options */
       update: async (id, options) => {
         updates.push({ id, ...options });
@@ -537,14 +530,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
         return window;
       },
     },
-    runtime: {
-      onMessage: {
-        /** @param {MessageListener} listener */
-        addListener(listener) {
-          receiveMessage = listener;
-        },
-      },
-    },
+    runtime: { onMessage: noopEvent },
     storage: { session: { get: async () => ({}), set: async () => {} } },
     system: { display: { getInfo: async () => displays } },
   };
@@ -637,7 +623,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   assert.ok(windows.every((window) => window.tabs.length === 1));
 
   windows.splice(0);
-  addWindow(1, firstDisplay, [makeTab(1, true), makeTab(2)]);
+  const normalWindow = addWindow(1, firstDisplay, [makeTab(1, true), makeTab(2)]);
   const privateWindow = addWindow(
     2,
     secondDisplay,
@@ -647,7 +633,8 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   const privateSnapshot = structuredClone(privateWindow);
   const flush = () => new Promise((resolve) => setImmediate(resolve));
   await flush();
-  receiveMessage({ action: 'rearrange-tabs' }, { tab: { id: 1 } });
+  normalWindow.focused = false;
+  receiveCommand('rearrange-tabs');
   await flush();
   assert.deepEqual(privateWindow, privateSnapshot);
   const foreground = windows.find((window) => window.focused);
@@ -664,7 +651,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   const normalWindows = structuredClone(
     windows.filter((window) => !window.incognito)
   );
-  receiveMessage({ action: 'rearrange-tabs' }, { tab: { id: 4 } });
+  receiveCommand('rearrange-tabs');
   await flush();
   assert.deepEqual(
     windows.filter((window) => !window.incognito),
@@ -686,44 +673,41 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
     makeTab(3, false, 8),
     makeTab(4),
   ]);
-  /** @param {string} direction */
-  const moveTab = async (direction, betweenWindows = false) => {
-    receiveMessage(
-      { action: 'move-tab', direction, betweenWindows },
-      { tab: { id: current.id } }
-    );
+  /** @param {string} command */
+  const moveTab = async (command) => {
+    receiveCommand(command);
     await flush();
   };
-  await moveTab('right');
+  await moveTab('move-tab-right');
   assert.deepEqual(
     source.tabs.map((tab) => tab.id),
     [2, 3, 1, 4]
   );
-  await moveTab('left');
+  await moveTab('move-tab-left');
   assert.deepEqual(
     source.tabs.map((tab) => tab.id),
     [1, 2, 3, 4]
   );
   assert.equal(current.groupId, -1);
   const destination = addWindow(2, secondDisplay, [makeTab(5)]);
-  await moveTab('right', true);
+  await moveTab('move-tab-window-right');
   assert.deepEqual(
     destination.tabs.map((tab) => tab.id),
     [5, 1]
   );
   assert.equal(destination.focused, true);
-  await moveTab('left', true);
+  await moveTab('move-tab-window-left');
   assert.equal(current.windowId, source.id);
   assert.equal(source.focused, true);
 
   windows.splice(windows.indexOf(destination), 1);
-  await moveTab('down', true);
+  await moveTab('move-tab-window-down');
   const created = windows.find((window) => window.id === current.windowId);
   assert.ok(created);
   assert.equal(created.left, secondDisplay.bounds.left);
   assert.equal(created.state, 'fullscreen');
   assert.equal(created.focused, true);
-  await moveTab('right', true);
+  await moveTab('move-tab-window-right');
   assert.equal(
     windows.find((window) => window.id === current.windowId)?.left,
     thirdDisplay.bounds.left
@@ -732,7 +716,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
     !windows.includes(created),
     'moving the last tab closes its old window'
   );
-  await moveTab('up', true);
+  await moveTab('move-tab-window-up');
   assert.equal(current.windowId, source.id);
 
   displays.splice(2, 1);
@@ -742,37 +726,42 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   current.groupId = 8;
   const groupedNeighbor = makeTab(2, false, 8);
   const verticalSource = addWindow(1, firstDisplay, [current, groupedNeighbor]);
-  await moveTab('right');
+  await moveTab('move-tab-right-alternate');
   assert.deepEqual(
     verticalSource.tabs.map((tab) => tab.id),
     [2, 1]
   );
-  await moveTab('right');
+  await moveTab('move-tab-right');
   assert.deepEqual(
     verticalSource.tabs.map((tab) => tab.id),
     [2, 1]
   );
-  await moveTab('right', true);
+  await moveTab('move-tab-left-alternate');
+  assert.deepEqual(
+    verticalSource.tabs.map((tab) => tab.id),
+    [1, 2]
+  );
+  await moveTab('move-tab-window-right');
   const below = windows.find((window) => window.id === current.windowId);
   assert.ok(below);
   assert.equal(below.top, secondDisplay.workArea.top);
   assert.equal(below.state, 'fullscreen');
   assert.equal(current.groupId, -1);
   assert.equal(groupedNeighbor.groupId, 8);
-  await moveTab('left', true);
+  await moveTab('move-tab-window-left');
   assert.equal(current.windowId, verticalSource.id);
 
   windows.splice(0);
   current.pinned = true;
   const pinnedSource = addWindow(1, firstDisplay, [current, makeTab(2)]);
-  await moveTab('right');
+  await moveTab('move-tab-right');
   assert.deepEqual(
     pinnedSource.tabs.map((tab) => tab.id),
     [1, 2]
   );
   const privateTarget = addWindow(2, secondDisplay, [makeTab(3)], true);
   const untouchedPrivate = structuredClone(privateTarget);
-  await moveTab('down', true);
+  await moveTab('move-tab-window-down');
   assert.deepEqual(privateTarget, untouchedPrivate);
   assert.notEqual(current.windowId, privateTarget.id);
   assert.equal(
@@ -785,7 +774,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   displays.splice(1);
   addWindow(1, firstDisplay, [current]);
   for (const direction of ['left', 'down', 'up', 'right'])
-    await moveTab(direction, true);
+    await moveTab(`move-tab-window-${direction}`);
   assert.equal(windows.length, 1);
   assert.equal(current.windowId, 1);
   Reflect.deleteProperty(globalThis, 'chrome');

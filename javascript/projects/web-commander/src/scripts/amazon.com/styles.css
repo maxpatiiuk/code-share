@@ -3,7 +3,12 @@
   mix-blend-mode: initial !important;
 }
 
-[id="desktop-banner"] {
+/** Fix auto-dark mode for subscribe&save images */
+.a-image-container {
+  color-scheme: light only;
+}
+
+[id='desktop-banner'] {
   /* Hide animated carousel */
   display: none;
 }

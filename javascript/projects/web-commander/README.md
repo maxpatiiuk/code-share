@@ -23,13 +23,16 @@ For example, typing `gecia` navigates to "**G**ithub.com / **E**sri /
 ![](./docs/github-commander.avif)
 
 And `mmnc` goes to "np**m**js.com / @arcgis/**m**ap-components / **n**ext
-version / code".
+version / **c**ode".
 
 ![](./docs/npm-commander.avif)
 
 ### Usage
 
-- **Command+D** (Mac) or **Alt+K** (Windows/Linux) - Toggle command palette
+- **Alt+K** (Windows/Linux) - Open the Navigator palette
+- On Mac, assign **Command+D** to **Activate the extension** at
+  `chrome://extensions/shortcuts` to open the palette (replaced the bookmarking
+  the tab shortcuts, if you are not using it).
 - Type keys to navigate the rule tree
 - **?** - List defined rules
 - **Enter** - Open in new tab
@@ -120,21 +123,27 @@ management of browser tabs:
   [VS Code in the browser](https://github.com/maxpatiiuk/dotfiles/blob/main/vscode/README.md)
 - **Option+I** cycles backward through recently viewed tabs.
 - **Option+Shift+I** cycles forward through the same sequence.
-- **Ctrl+Option+Command+I** consolidates ordinary tabs and whole tab groups on
-  the first display. Ungrouped VS Code tabs are balanced across remaining
-  screens.
-- **Ctrl+Option+N/M** moves the current tab left; **Ctrl+Option+,/.** moves it
+- **Ctrl+Command+I** consolidates ordinary tabs and whole tab groups on the
+  first display. Ungrouped VS Code tabs are balanced across remaining screens.
+- **Option+Shift+N/M** moves the current tab left; **Option+Shift+,/.** moves it
   right. Ungrouped tabs jump over adjacent tab groups. Grouped tabs stay within
   their group, and pinned tabs stay within the pinned section.
-- In addition, hold **Command** to move the current tab between windows: **N**
-  left, **M** down, **,** up, **.** right. If there is no window in that
-  direction, an available display gets a new fullscreen window. Fallbacks are
-  down/right and up/left in both directions.
+- **Ctrl+Command+N/M/,/.** moves the current tab between windows: **N** left,
+  **M** down, **,** up, **.** right. If there is no window in that direction, an
+  available display gets a new fullscreen window. Fallbacks are down/right and
+  up/left in both directions.
+
+At `chrome://extensions/shortcuts`, assign the move and consolidation shortcuts
+with scope **In Chrome**, and assign **Global** scope shortcuts for VS Code tabs
+2–9.
 
 Set `displayOrder` in [src/ui/tab-management.js](src/ui/tab-management.js) to an
 ordered array of monitors. Monitor IDs are not stable so matching is based on
 screen sizes. Run `await chrome.system.display.getInfo()` in the extension
 service worker console to get the work area sizes.
+
+Tip: Cmd+backtick and Cmd+shift+backtick cycles focus between Chrome windows on
+macOS.
 
 ## New Tab
 

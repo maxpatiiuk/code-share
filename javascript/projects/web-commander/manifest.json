@@ -4,8 +4,6 @@
   "version": "1.0.0",
   "description": "Personal keyboard navigation, website customizations, and a New Tab scratchpad.",
   "permissions": [
-    "activeTab",
-    "scripting",
     "storage",
     "system.display",
     "tabGroups"
@@ -18,20 +16,82 @@
   "chrome_url_overrides": {
     "newtab": "src/new-tab/index.html"
   },
+  "action": {
+    "default_title": "Open Navigator",
+    "default_popup": "src/ui/nav-popup.html"
+  },
   "commands": {
-    "toggle-nav": {
+    "_execute_action": {
       "suggested_key": {
         "default": "Alt+K",
         "mac": "Command+D"
-      },
-      "description": "Activate"
+      }
+    },
+    "cycle-tabs-backward": {
+      "suggested_key": "Alt+I",
+      "description": "Cycle backward through recent tabs"
+    },
+    "cycle-tabs-forward": {
+      "suggested_key": "Alt+Shift+I",
+      "description": "Cycle forward through recent tabs"
+    },
+    "rearrange-tabs": {
+      "description": "Consolidate tabs across displays"
+    },
+    "move-tab-left": {
+      "description": "Move tab left (N)"
+    },
+    "move-tab-left-alternate": {
+      "description": "Move tab left (M)"
+    },
+    "move-tab-right": {
+      "description": "Move tab right (,)"
+    },
+    "move-tab-right-alternate": {
+      "description": "Move tab right (.)"
+    },
+    "move-tab-window-left": {
+      "description": "Move tab to window on the left"
+    },
+    "move-tab-window-down": {
+      "description": "Move tab to window below"
+    },
+    "move-tab-window-up": {
+      "description": "Move tab to window above"
+    },
+    "move-tab-window-right": {
+      "description": "Move tab to window on the right"
+    },
+    "select-vscode-tab-1": {
+      "suggested_key": "Alt+Z",
+      "description": "Select VS Code tab 1"
+    },
+    "select-vscode-tab-2": {
+      "description": "Select VS Code tab 2"
+    },
+    "select-vscode-tab-3": {
+      "description": "Select VS Code tab 3"
+    },
+    "select-vscode-tab-4": {
+      "description": "Select VS Code tab 4"
+    },
+    "select-vscode-tab-5": {
+      "description": "Select VS Code tab 5"
+    },
+    "select-vscode-tab-6": {
+      "description": "Select VS Code tab 6"
+    },
+    "select-vscode-tab-7": {
+      "description": "Select VS Code tab 7"
+    },
+    "select-vscode-tab-8": {
+      "description": "Select VS Code tab 8"
+    },
+    "select-vscode-tab-9": {
+      "description": "Select VS Code tab 9"
     }
   },
   "web_accessible_resources": [
-    {
-      "resources": ["src/ui/rules.js"],
-      "matches": ["<all_urls>"]
-    },
     {
       "resources": [
         "src/private-scripts/teams.microsoft.com/priorityData.json"
@@ -171,6 +231,13 @@
       ],
       "css": ["src/scripts/outlook.com/styles.css"],
       "run_at": "document_start"
+    },
+    {
+      "matches": ["https://outlook.office.com/*", "https://outlook.cloud.microsoft/*"],
+      "js": ["src/scripts/outlook.com/retry-token-fetch.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
     },
     {
       "matches": [

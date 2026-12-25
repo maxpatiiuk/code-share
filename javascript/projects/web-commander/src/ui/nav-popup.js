@@ -1,20 +1,10 @@
 'use strict';
 
 /**
- * @import { RuleNode, Result } from './types';
+ * @import { RuleNode, Result } from './types.js';
  */
 
 (() => {
-  // Toggle itself if it is already open
-  const symbolKey = Symbol.for('@maxpatiiuk/web-commander');
-  /** @type {typeof globalThis & { [symbolKey]?: () => void }} */
-  const global = globalThis;
-  if (typeof global[symbolKey] === 'function') {
-    global[symbolKey]?.();
-    return;
-  }
-  Object.defineProperty(globalThis, symbolKey, { value: toggle });
-
   const urlPartColors = [
     'white',
     'red',
@@ -27,18 +17,10 @@
     'brown',
   ];
 
-  /** @type {HTMLElement | undefined} */
-  let shadowHost = undefined;
-  /** @type {ShadowRoot | undefined} */
-  let shadowRoot = undefined;
-  /** @type {HTMLInputElement | undefined} */
-  let input = undefined;
-  /** @type {HTMLDivElement | undefined} */
-  let preview = undefined;
+  const input = document.createElement('input');
+  const preview = document.createElement('div');
   /** @type {Result[] | undefined} */
   let results = undefined;
-  let resultIndex = 0;
-  let isVisible = false;
   /** @type {RuleNode | undefined} */
   let rules = undefined;
 
@@ -51,45 +33,16 @@
     return module.rules;
   }
 
-  function toggle() {
-    shadowHost ??= instantiate();
-
-    const show = !isVisible;
-
-    if (show) {
-      shadowHost.classList.add('visible');
-      isVisible = true;
-      requestAnimationFrame(() => input?.focus());
-    } else {
-      shadowHost.classList.remove('visible');
-      isVisible = false;
-      if (input) input.value = ''; // Reset
-      results = undefined;
-      renderResults();
-    }
-  }
-
   const styles = `
   :host {
     all: initial;
-    z-index: 2147483647; /* Max signed 32-bit integer */
-    position: fixed;
-    top: 20%;
-    left: 50%;
-    transform: translateX(-50%);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     font-size: 2rem;
-    display: none;
-  }
-  :host(.visible) {
     display: block;
   }
   .container {
     background: #1e1e1e;
-    border: 1px solid #333;
-    border-radius: 12px;
-    box-shadow: 0 16px 48px rgba(0,0,0,0.5);
-    width: min(80vw, 800px);
+    max-height: 600px;
     overflow: hidden;
     color: #e0e0e0;
     display: flex;
@@ -104,10 +57,11 @@
     padding: 20px;
     width: 100%;
     box-sizing: border-box;
+    flex-shrink: 0;
   }
   .preview {
     padding: 12px 20px;
-    max-height: 60vh;
+    min-height: 0;
     overflow-y: auto;
     overflow-wrap: anywhere;
     background: #252526;
@@ -129,12 +83,14 @@
       color: #fff;
     }
   }
+  .preview:empty {
+    display: none;
+  }
 `;
 
-  /** @returns {HTMLElement} */
   function instantiate() {
-    shadowHost = document.createElement('web-commander-nav');
-    shadowRoot = shadowHost.attachShadow({ mode: 'open' });
+    const shadowHost = document.createElement('web-commander-nav');
+    const shadowRoot = shadowHost.attachShadow({ mode: 'open' });
 
     const styleEl = document.createElement('style');
     styleEl.textContent = styles;
@@ -142,12 +98,8 @@
     const container = document.createElement('div');
     container.className = 'container';
 
-    input = document.createElement('input');
-    input.placeholder = '';
     input.type = 'text';
     input.autocomplete = 'off';
-
-    preview = document.createElement('div');
     preview.className = 'preview';
 
     container.appendChild(input);
@@ -156,76 +108,55 @@
     shadowRoot.appendChild(container);
     document.body.appendChild(shadowHost);
 
-    // Event Listeners
-    for (const eventType of /** @type {const} */ ([
-      'keydown',
-      'keypress',
-      'keyup',
-    ]))
-      window.addEventListener(
-        eventType,
-        (event) => {
-          if (!isVisible) return;
-          event.stopImmediatePropagation();
-          if (event.type !== 'keydown') return;
-          if (event.key === 'Enter' && results !== undefined) {
-            const result = results[resultIndex];
-            if (result.url === '') return;
-            event.preventDefault();
-            const isEmptyNewTab =
-              window.location.href ===
-                chrome.runtime.getURL('src/new-tab/index.html') &&
-              !document.querySelector('textarea')?.value;
-            if (
-              event.shiftKey ||
-              (isEmptyNewTab && !event.metaKey && !event.ctrlKey)
-            ) {
-              window.location.href = result.url;
-            } else {
-              chrome.runtime.sendMessage({
-                action: 'open-tab',
-                url: result.url,
-                active: !(event.metaKey || event.ctrlKey),
-              });
-            }
-            toggle();
-          }
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            toggle();
-          }
-        },
-        { capture: true }
-      );
+    input.addEventListener('input', () => {
+      results = reComputeResults(input.value);
+      renderResults();
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        window.close();
+        return;
+      }
+      const url = results?.[0]?.url;
+      if (event.key !== 'Enter' || !url) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      navigate(url, event).catch((error) => {
+        console.error('Web Commander: navigation failed.', error);
+        preview.textContent = 'Could not open this destination.';
+      });
+    });
+    requestAnimationFrame(() => input.focus());
+  }
 
-    input.addEventListener(
-      'input',
-      (event) => {
-        if (preview === undefined) return;
-        const target = /** @type {HTMLInputElement} */ (event.target);
-        results = reComputeResults(target.value);
-        resultIndex = 0;
-        renderResults();
-      },
-      { capture: true }
+  /** @param {string} url @param {KeyboardEvent} event */
+  async function navigate(url, event) {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id === undefined) {
+      throw new Error('Navigator needs an active tab.');
+    }
+    const background = event.metaKey || event.ctrlKey;
+    if (event.shiftKey || (!background && isEmptyNewTab(tab.id))) {
+      await chrome.tabs.update(tab.id, { url });
+    } else {
+      await chrome.tabs.create({
+        windowId: tab.windowId,
+        url,
+        active: !background,
+      });
+    }
+    window.close();
+  }
+
+  /** @param {number} tabId */
+  function isEmptyNewTab(tabId) {
+    const newTabUrl = chrome.runtime.getURL('src/new-tab/index.html');
+    return chrome.extension.getViews({ tabId, type: 'tab' }).some(
+      (view) =>
+        view.location.href === newTabUrl &&
+        !view.document.querySelector('textarea')?.value
     );
-
-    // Close on click outside
-    document.addEventListener(
-      'mousedown',
-      (event) => {
-        if (!isVisible) return;
-        const target = /** @type {Node} */ (event.target);
-        if (shadowHost?.contains(target) === false) {
-          event.preventDefault();
-          event.stopPropagation();
-          toggle();
-        }
-      },
-      { capture: true }
-    );
-
-    return shadowHost;
   }
 
   /**
@@ -303,10 +234,8 @@
   }
 
   function renderResults() {
-    if (preview === undefined) return;
-
     preview.textContent = '';
-    if (input?.value === '?') {
+    if (input.value === '?') {
       renderBranches(rules?.children, true);
       return;
     }
@@ -340,7 +269,7 @@
    * @param {boolean} [showPaths]
    */
   function renderBranches(branches, showPaths = false) {
-    if (preview === undefined || branches === undefined) return;
+    if (branches === undefined) return;
     Object.entries(branches).forEach(([key, node], index) => {
       const suggestionContainer = document.createElement('div');
       const keySpan = document.createElement('span');
@@ -356,21 +285,11 @@
     });
   }
 
-  if (window.location.protocol === 'chrome-extension:') {
-    chrome.runtime.onMessage.addListener((message) => {
-      if (message?.action !== 'toggle-nav') return;
-      chrome.tabs.getCurrent((tab) => {
-        if (tab?.id === message.tabId) toggle();
-      });
-    });
-  } else {
-    toggle();
-  }
+  instantiate();
   loadRules()
     .then((loadedRules) => {
       rules = loadedRules;
-      results = reComputeResults(input?.value ?? '');
-      resultIndex = 0;
+      results = reComputeResults(input.value);
       renderResults();
     })
     .catch((error) => {
