@@ -16,6 +16,7 @@ export type IgnoredRepos = Readonly<
 const githubSearchLimit = 100;
 // GitHub Enterprise has no API limit. 300 wasn't enough some weeks
 const fallbackSearchLimit = 400;
+const subscriptionBatchSize = 80;
 const SHOW_DAYS_AGO = true;
 
 // Accept one or two hostnames; default to github.com
@@ -82,7 +83,7 @@ async function runForHost(host: string): Promise<void> {
 
   // Filter updates: Only keep seen items that appeared *before* the last new item.
   // This implies they have been active recently (since they sort higher than a new item).
-  const updatedItems = potentialUpdates
+  const recentUpdates = potentialUpdates
     .filter((p) => p.index < lastNewItemIndex)
     .map((p) => p.item);
 
@@ -103,6 +104,7 @@ async function runForHost(host: string): Promise<void> {
     }
   }
 
+  const updatedItems = await filterSubscribedUpdates(recentUpdates, host);
   if (newItems.length === 0 && updatedItems.length === 0) {
     console.log('No new or updated activity found since last run.');
     return;
@@ -130,7 +132,8 @@ async function fetchSearchResults(
   host: string,
   SEARCH_LIMIT: number
 ): Promise<GithubItem[]> {
-  const fields = 'number,title,url,repository,author,assignees,createdAt,state';
+  const fields =
+    'id,number,title,url,repository,author,assignees,createdAt,state';
   const reposToIgnore = ignoredRepos[host] ?? [];
   const excludeQuery =
     reposToIgnore.length > 0
@@ -167,6 +170,97 @@ async function fetchSearchResults(
   } catch (err) {
     console.error(`Failed to fetch search results`, err);
     return [];
+  }
+}
+
+async function filterSubscribedUpdates(
+  items: GithubItem[],
+  host: string
+): Promise<GithubItem[]> {
+  const batches: Promise<GithubItem[]>[] = [];
+  for (let start = 0; start < items.length; start += subscriptionBatchSize) {
+    batches.push(
+      filterSubscriptionBatch(
+        items.slice(start, start + subscriptionBatchSize),
+        host
+      )
+    );
+  }
+  return (await Promise.all(batches)).flat();
+}
+
+/**
+ * Ignore unsubscribed already reported items from activity report
+ */
+async function filterSubscriptionBatch(
+  items: GithubItem[],
+  host: string
+): Promise<GithubItem[]> {
+  const ids = JSON.stringify(items.map((item) => item.id));
+  const query = `query {
+    nodes(ids: ${ids}) {
+      id
+      ... on Issue { viewerSubscription }
+      ... on PullRequest { viewerSubscription }
+    }
+  }`;
+
+  try {
+    const { stdout } = await execFileAsync('gh', [
+      'api',
+      'graphql',
+      '--hostname',
+      host,
+      '--method',
+      'POST',
+      '-f',
+      `query=${query}`,
+    ]).catch((error: unknown) => {
+      // gh exits nonzero on GraphQL errors even when some nodes succeeded.
+      if (
+        error instanceof Error &&
+        'stdout' in error &&
+        typeof error.stdout === 'string' &&
+        error.stdout
+      ) {
+        return { stdout: error.stdout };
+      }
+      throw error;
+    });
+    const response: SubscriptionResponse = JSON.parse(stdout);
+    const nodes = response.data?.nodes;
+    if (!nodes) {
+      throw new Error(
+        response.errors?.[0]?.message ?? 'No subscription nodes returned'
+      );
+    }
+
+    const subscriptions = new Map(
+      nodes.flatMap((node) =>
+        node ? [[node.id, node.viewerSubscription] as const] : []
+      )
+    );
+    return items.filter((item) => {
+      switch (subscriptions.get(item.id)) {
+        case 'SUBSCRIBED':
+          return true;
+        case 'UNSUBSCRIBED':
+        case 'IGNORED':
+        case null:
+          return false;
+        default:
+          console.warn(
+            `Could not verify subscription for ${item.url}; keeping it in the report.`
+          );
+          return true;
+      }
+    });
+  } catch (error) {
+    console.warn(
+      `Could not check subscriptions on ${host}; keeping affected updates.`,
+      error
+    );
+    return items;
   }
 }
 
@@ -320,6 +414,7 @@ async function saveHistory(
 // --- Interfaces ---
 
 interface GithubItem {
+  id: string;
   number: number;
   title: string;
   url: string;
@@ -331,6 +426,18 @@ interface GithubItem {
     name: string;
     nameWithOwner: string;
   };
+}
+
+interface SubscriptionResponse {
+  data?: {
+    nodes:
+      | ({
+          id: string;
+          viewerSubscription?: 'SUBSCRIBED' | 'UNSUBSCRIBED' | 'IGNORED' | null;
+        } | null)[]
+      | null;
+  } | null;
+  errors?: { message: string }[];
 }
 
 interface RunRecord {
