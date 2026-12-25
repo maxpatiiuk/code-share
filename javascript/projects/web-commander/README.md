@@ -116,7 +116,7 @@ This serves as a minimalistic clone of tampermonkey. Notable features:
 ## Tab shortcuts
 
 Web Commander provides additional keyboard shortcuts for fast navigation and
-management of browser tabs:
+management of browser tabs. Suggested keyboard shortcuts:
 
 - **Option+Z/X/C/V/B/N/M/,/.** selects VS Code tab 1 through 9 across windows.
   See
@@ -132,6 +132,7 @@ management of browser tabs:
   **M** down, **,** up, **.** right. If there is no window in that direction, an
   available display gets a new fullscreen window. Fallbacks are down/right and
   up/left in both directions.
+- **Option+Shift+X** dismisses most recent Google Calendar notification.
 
 At `chrome://extensions/shortcuts`, assign the move and consolidation shortcuts
 with scope **In Chrome**, and assign **Global** scope shortcuts for VS Code tabs

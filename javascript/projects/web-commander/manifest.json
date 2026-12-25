@@ -4,11 +4,16 @@
   "version": "1.0.0",
   "description": "Personal keyboard navigation, website customizations, and a New Tab scratchpad.",
   "permissions": [
+    "scripting",
     "storage",
     "system.display",
     "tabGroups"
   ],
-  "host_permissions": ["*://vscode.localhost/*", "*://vscode.dev/*"],
+  "host_permissions": [
+    "*://vscode.localhost/*",
+    "*://vscode.dev/*",
+    "https://calendar.google.com/*"
+  ],
   "background": {
     "service_worker": "src/ui/background.js",
     "type": "module"
@@ -37,6 +42,9 @@
     },
     "rearrange-tabs": {
       "description": "Consolidate tabs across displays"
+    },
+    "dismiss-calendar-notification": {
+      "description": "Dismiss latest Google Calendar notification"
     },
     "move-tab-left": {
       "description": "Move tab left (N)"

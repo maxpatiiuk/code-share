@@ -1,3 +1,4 @@
+import './calendar-notifications.js';
 import './tab-management.js';
 
 chrome.runtime.onMessage.addListener((msg, sender) => {

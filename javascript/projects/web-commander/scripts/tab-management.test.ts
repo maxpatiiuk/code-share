@@ -4,13 +4,40 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 test('tab cycling commits only on interaction and VS Code tabs follow display/strip order', async () => {
-  const listeners = {};
-  const event = (name) => ({
-    addListener: (listener) => {
+  type Listeners = {
+    activated: () => void;
+    focused: () => void;
+    startup: () => void;
+    command: (name: string) => void;
+    removed: (id: number) => void;
+    message: (
+      message: { action: string },
+      sender: { tab: { id: number } }
+    ) => void;
+  };
+  const listeners: Partial<Listeners> = {};
+  const event = <K extends keyof Listeners>(name: K) => ({
+    addListener: (listener: Listeners[K]) => {
       listeners[name] = listener;
     },
   });
-  const windows = [
+  const listener = <K extends keyof Listeners>(name: K) => {
+    const callback = listeners[name];
+    assert.ok(callback);
+    return callback;
+  };
+  type Tab = {
+    id: number;
+    windowId: number;
+    active: boolean;
+    url?: string;
+    incognito?: boolean;
+  };
+  const windows: (Partial<Bounds> & {
+    id: number;
+    focused: boolean;
+    tabs: Tab[];
+  })[] = [
     {
       id: 1,
       focused: true,
@@ -45,6 +72,8 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
       tabs: [{ id: 5, windowId: 2, active: true, url: 'https://vscode.dev/c' }],
     },
   ];
+  const [firstWindow, secondWindow] = windows;
+  assert.ok(firstWindow && secondWindow);
   const displays = [
     {
       id: 'macbook',
@@ -59,65 +88,89 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
       workArea: { left: 0, top: 0, width: 1920, height: 1080 },
     },
   ];
+  const [macbook, dell] = displays;
+  assert.ok(macbook && dell);
   const tabs = () => windows.flatMap((window) => window.tabs);
-  let stored = {};
-  globalThis.chrome = {
+  let stored: { tabHistory?: { recent: number[] } } = {};
+  let local: { recentTabIds?: number[] } = {};
+  let localWrites = 0;
+  const browserApi = {
     commands: { onCommand: event('command') },
     tabs: {
       onActivated: event('activated'),
       onRemoved: event('removed'),
       query: async () => tabs(),
-      update: async (id) => {
+      update: async (id: number) => {
         const tab = tabs().find((candidate) => candidate.id === id);
-        for (const candidate of windows.find(
+        assert.ok(tab);
+        const window = windows.find(
           (window) => window.id === tab.windowId
-        ).tabs)
+        );
+        assert.ok(window);
+        for (const candidate of window.tabs)
           candidate.active = candidate.id === id;
-        listeners.activated();
+        listener('activated')();
         return tab;
       },
     },
     windows: {
       onFocusChanged: event('focused'),
       getAll: async () => windows,
-      getLastFocused: async () => windows[0],
-      update: async (id) => {
+      getLastFocused: async () => firstWindow,
+      update: async (id: number) => {
         for (const window of windows) window.focused = window.id === id;
-        listeners.focused();
+        listener('focused')();
       },
     },
-    runtime: { onMessage: event('message') },
+    runtime: { onMessage: event('message'), onStartup: event('startup') },
     storage: {
       session: {
         get: async () => structuredClone(stored),
-        set: async (value) => {
+        set: async (value: typeof stored) => {
           stored = structuredClone(value);
         },
+      },
+      local: {
+        get: async () => structuredClone(local),
+        set: async (value: typeof local) => {
+          local = structuredClone(value);
+          localWrites++;
+        },
+        setAccessLevel: async () => {},
       },
     },
     system: { display: { getInfo: async () => structuredClone(displays) } },
   };
-  await import('../src/ui/tab-management.js');
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
-  const activeId = () =>
-    windows.find((window) => window.focused).tabs.find((tab) => tab.active).id;
-  const message = async (action) => {
-    listeners.message({ action }, { tab: { id: activeId() } });
+  Reflect.set(globalThis, 'chrome', browserApi);
+  const loadWorker = (query = '') =>
+    import(new URL(`../src/ui/tab-management.js${query}`, import.meta.url).href);
+  await loadWorker();
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const activeId = () => {
+    const tab = windows
+      .find((window) => window.focused)
+      ?.tabs.find((tab) => tab.active);
+    assert.ok(tab);
+    return tab.id;
+  };
+  const message = async (action: string) => {
+    listener('message')({ action }, { tab: { id: activeId() } });
     await flush();
   };
-  const command = async (name) => {
-    listeners.command(name);
+  const command = async (name: string) => {
+    listener('command')(name);
     await flush();
   };
-  const selectVsCode = (slot) => command(`select-vscode-tab-${slot}`);
-  const visit = async (id) => {
-    const tab = await chrome.tabs.update(id);
-    await chrome.windows.update(tab.windowId);
+  const selectVsCode = (slot: number) => command(`select-vscode-tab-${slot}`);
+  const visit = async (id: number) => {
+    const tab = await browserApi.tabs.update(id);
+    await browserApi.windows.update(tab.windowId);
     await flush();
   };
   await flush();
   await visit(2);
   await visit(3);
+  const writesBeforeCycling = localWrites;
   await command('cycle-tabs-forward');
   assert.equal(activeId(), 3);
   await command('cycle-tabs-backward');
@@ -126,14 +179,15 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
   assert.equal(activeId(), 1);
   await command('cycle-tabs-backward');
   assert.equal(activeId(), 1);
-  windows[0].focused = false;
+  firstWindow.focused = false;
   await command('cycle-tabs-forward');
   assert.equal(activeId(), 2);
+  assert.equal(localWrites, writesBeforeCycling);
   await message('tab-interaction');
-  assert.deepEqual(stored.tabHistory.recent, [2, 3, 1]);
+  assert.deepEqual(stored.tabHistory?.recent, [2, 3, 1]);
   await command('cycle-tabs-backward');
   assert.equal(activeId(), 3);
-  await import('../src/ui/tab-management.js?restart');
+  await loadWorker('?restart');
   await flush();
   await command('cycle-tabs-backward');
   assert.equal(activeId(), 1);
@@ -142,10 +196,10 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
 
   await selectVsCode(1);
   assert.equal(activeId(), 5);
-  assert.deepEqual(stored.tabHistory.recent, [5, 2, 3, 1]);
-  displays[0].id = 'changed-macbook-id';
-  displays[1].id = 'changed-dell-id';
-  displays[1].workArea.height -= 32;
+  assert.deepEqual(stored.tabHistory?.recent, [5, 2, 3, 1]);
+  macbook.id = 'changed-macbook-id';
+  dell.id = 'changed-dell-id';
+  dell.workArea.height -= 32;
   await selectVsCode(1);
   assert.equal(activeId(), 5);
   await selectVsCode(2);
@@ -154,24 +208,26 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
   assert.equal(activeId(), 3);
   await selectVsCode(9);
   assert.equal(activeId(), 3);
-  windows[0].tabs = windows[0].tabs.filter((tab) => tab.id !== 2);
-  listeners.removed(2);
+  firstWindow.tabs = firstWindow.tabs.filter((tab) => tab.id !== 2);
+  listener('removed')(2);
   await flush();
+  assert.ok(local.recentTabIds);
+  assert.ok(!local.recentTabIds.includes(2));
   await command('cycle-tabs-backward');
   assert.equal(activeId(), 5);
   displays.pop();
-  windows[1].left = 1920;
-  windows[1].top = -143;
+  secondWindow.left = 1920;
+  secondWindow.top = -143;
   await selectVsCode(1);
   assert.equal(activeId(), 3);
 
-  windows[0].left = 2560;
-  windows[0].top = 0;
-  windows[1].left = 0;
-  windows[1].top = 0;
-  windows[1].width = 2560;
-  windows[1].height = 1440;
-  windows.push({
+  firstWindow.left = 2560;
+  firstWindow.top = 0;
+  secondWindow.left = 0;
+  secondWindow.top = 0;
+  secondWindow.width = 2560;
+  secondWindow.height = 1440;
+  const thirdWindow = {
     id: 3,
     focused: false,
     left: -2560,
@@ -192,7 +248,8 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
         url: 'https://vscode.dev/left-second',
       },
     ],
-  });
+  };
+  windows.push(thirdWindow);
   displays.splice(
     0,
     displays.length,
@@ -219,26 +276,64 @@ test('tab cycling commits only on interaction and VS Code tabs follow display/st
     await selectVsCode(index + 1);
     assert.equal(activeId(), tabId);
   }
-  displays[0].bounds.left = -2560;
-  displays[2].bounds.left = 0;
-  windows[1].left = -2560;
-  windows[2].left = 0;
+  const [workRight, , workLeft] = displays;
+  assert.ok(workRight && workLeft);
+  workRight.bounds.left = -2560;
+  workLeft.bounds.left = 0;
+  secondWindow.left = -2560;
+  thirdWindow.left = 0;
   await visit(1);
   await selectVsCode(1);
   assert.equal(activeId(), 5);
-  delete globalThis.chrome;
+
+  windows.push({
+    id: 4,
+    focused: false,
+    tabs: [{ id: 8, windowId: 4, active: true, incognito: true }],
+  });
+  const beforePrivateVisit = structuredClone(local);
+  await visit(8);
+  assert.equal(stored.tabHistory?.recent[0], 8);
+  assert.deepEqual(local, beforePrivateVisit);
+  await visit(5);
+
+  stored = {};
+  firstWindow.tabs = firstWindow.tabs.filter((tab) => tab.id !== 1);
+  await loadWorker('?extension-reload');
+  await flush();
+  await command('cycle-tabs-backward');
+  assert.equal(activeId(), 3);
+  assert.ok(!local.recentTabIds.includes(1));
+
+  stored = {};
+  await loadWorker('?browser-restart');
+  listener('startup')();
+  await flush();
+  await command('cycle-tabs-backward');
+  assert.equal(activeId(), 3);
+  assert.deepEqual(local, { recentTabIds: [3] });
+  Reflect.deleteProperty(globalThis, 'chrome');
 });
 
 test('page actions report input once per visit without intercepting shortcuts', async () => {
-  const listeners = {};
-  const messages = [];
-  const target = (prefix) => ({
-    addEventListener: (type, listener) => {
+  type PageEvent = { isTrusted: boolean; type?: string };
+  type Listener = (event?: PageEvent) => void;
+  const listeners: Record<string, Listener> = {};
+  const messages: unknown[] = [];
+  const target = (prefix: string) => ({
+    addEventListener: (type: string, listener: Listener) => {
       listeners[`${prefix}:${type}`] = listener;
     },
   });
+  const dispatch = (name: string, event?: PageEvent) => {
+    const listener = listeners[name];
+    assert.ok(listener);
+    listener(event);
+  };
   const document = { ...target('document'), visibilityState: 'visible' };
-  const chrome = {
+  const chrome: {
+    runtime?: { id?: string; sendMessage(message: unknown): void };
+  } = {
     runtime: {
       id: 'web-commander',
       sendMessage: (message) =>
@@ -258,7 +353,15 @@ test('page actions report input once per visit without intercepting shortcuts', 
       chrome,
     }
   );
-  const key = (key, values = {}) => {
+  const key = (
+    key: string,
+    values: Partial<
+      Pick<
+        KeyboardEvent,
+        'isTrusted' | 'code' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'
+      >
+    > = {}
+  ) => {
     const event = {
       key,
       isTrusted: true,
@@ -272,7 +375,7 @@ test('page actions report input once per visit without intercepting shortcuts', 
       },
       ...values,
     };
-    listeners['window:keydown'](event);
+    dispatch('window:keydown', event);
     return event;
   };
   key('Alt');
@@ -290,22 +393,22 @@ test('page actions report input once per visit without intercepting shortcuts', 
   assert.equal(shortcut.stopped, false);
   key('b');
   assert.deepEqual(messages, [{ action: 'tab-interaction' }]);
-  listeners['document:visibilitychange']();
+  dispatch('document:visibilitychange');
   const movement = Object.assign(new MouseEvent(), {
     type: 'pointermove',
     isTrusted: true,
     movementX: 0,
     movementY: 0,
   });
-  listeners['window:pointermove'](movement);
+  dispatch('window:pointermove', movement);
   assert.equal(messages.length, 1);
   movement.movementX = 1;
-  listeners['window:pointermove'](movement);
+  dispatch('window:pointermove', movement);
   assert.equal(messages.length, 2);
-  listeners['window:wheel']({ type: 'wheel', isTrusted: true });
+  dispatch('window:wheel', { type: 'wheel', isTrusted: true });
   assert.equal(messages.length, 2);
 
-  const closeTab = listeners['document:@maxpatiiuk/web-commander:close-tab'];
+  const closeTab = () => dispatch('document:@maxpatiiuk/web-commander:close-tab');
   closeTab();
   assert.deepEqual(messages.at(-1), { action: 'close-tab' });
 
@@ -319,19 +422,35 @@ test('page actions report input once per visit without intercepting shortcuts', 
     },
   ]) {
     chrome.runtime = runtime;
-    listeners['document:visibilitychange']();
+    dispatch('document:visibilitychange');
     key('i');
-    listeners['window:wheel']({ type: 'wheel', isTrusted: true });
+    dispatch('window:wheel', { type: 'wheel', isTrusted: true });
     closeTab();
     assert.equal(messages.length, lastMessageCount);
   }
 });
 
+type Bounds = { left: number; top: number; width: number; height: number };
+
 test('rearranging and directional moves preserve groups, fullscreen placement, and private boundaries', async () => {
-  /** @typedef {{ id: number, url: string, groupId: number, pinned: boolean, active: boolean, incognito: boolean, windowId: number }} MockTab */
-  /** @typedef {{ id: number, left: number, top: number, width: number, height: number, state: string, tabs: MockTab[], focused: boolean, incognito: boolean }} MockWindow */
-  /** @typedef {{ left: number, top: number, width: number, height: number }} Bounds */
-  /** @typedef {{ id: string, bounds: Bounds, workArea: Bounds }} MockDisplay */
+  type MockTab = {
+    id: number;
+    url: string;
+    groupId: number;
+    pinned: boolean;
+    active: boolean;
+    incognito: boolean;
+    windowId: number;
+  };
+  type MockWindow = Bounds & {
+    id: number;
+    state: string;
+    tabs: MockTab[];
+    focused: boolean;
+    incognito: boolean;
+  };
+  type MockDisplay = { id: string; bounds: Bounds; workArea: Bounds };
+  type MoveOptions = { windowId: number; index: number };
   const displays = [0, 1000, 2000].map((left, index) => ({
     id: String(index),
     bounds: { left, top: 0, width: 1000, height: 800 },
@@ -339,16 +458,11 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   }));
   const [firstDisplay, secondDisplay, thirdDisplay] = displays;
   assert.ok(firstDisplay && secondDisplay && thirdDisplay);
-  /** @type {MockWindow[]} */
-  const windows = [];
-  /** @type {({ id: number } & Partial<MockWindow>)[]} */
-  const updates = [];
-  /** @type {number[]} */
-  const groupsMoved = [];
-  /** @type {(command: string) => void} */
-  let receiveCommand = () => {};
-  /** @param {number} id */
-  const makeTab = (id, code = false, groupId = -1) => ({
+  const windows: MockWindow[] = [];
+  const updates: ({ id: number } & Partial<MockWindow>)[] = [];
+  const groupsMoved: number[] = [];
+  let receiveCommand: (command: string) => void = () => {};
+  const makeTab = (id: number, code = false, groupId = -1): MockTab => ({
     id,
     url: code ? `https://vscode.dev/${id}` : `https://example.com/${id}`,
     groupId,
@@ -357,8 +471,12 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
     incognito: false,
     windowId: 0,
   });
-  /** @param {number} id @param {MockDisplay} display @param {MockTab[]} tabs */
-  const addWindow = (id, display, tabs, incognito = false) => {
+  const addWindow = (
+    id: number,
+    display: MockDisplay,
+    tabs: MockTab[],
+    incognito = false
+  ) => {
     const window = {
       id,
       ...display.bounds,
@@ -375,8 +493,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
     windows.push(window);
     return window;
   };
-  /** @param {number | number[]} ids @param {{ windowId: number, index: number }} options */
-  const move = (ids, options) => {
+  const move = (ids: number | number[], options: MoveOptions) => {
     const destination = windows.find(
       (window) => window.id === options.windowId
     );
@@ -408,8 +525,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
   const browserApi = {
     commands: {
       onCommand: {
-        /** @param {(command: string) => void} listener */
-        addListener(listener) {
+        addListener(listener: typeof receiveCommand) {
           receiveCommand = listener;
         },
       },
@@ -418,8 +534,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
       onActivated: noopEvent,
       onRemoved: noopEvent,
       query: async () => windows.flatMap((window) => window.tabs),
-      /** @param {number} id */
-      update: async (id) => {
+      update: async (id: number) => {
         const window = windows.find((candidate) =>
           candidate.tabs.some((tab) => tab.id === id)
         );
@@ -427,8 +542,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
         for (const tab of window.tabs) tab.active = tab.id === id;
         return window.tabs.find((tab) => tab.id === id);
       },
-      /** @param {number | number[]} ids @param {{ windowId: number, index: number }} options */
-      move: async (ids, options) => {
+      move: async (ids: number | number[], options: MoveOptions) => {
         for (const id of Array.isArray(ids) ? ids : [ids]) {
           const tab = windows
             .flatMap((window) => window.tabs)
@@ -438,16 +552,14 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
         }
         return move(ids, options);
       },
-      /** @param {number} id */
-      ungroup: async (id) => {
+      ungroup: async (id: number) => {
         const tab = windows
           .flatMap((window) => window.tabs)
           .find((candidate) => candidate.id === id);
         assert.ok(tab);
         tab.groupId = -1;
       },
-      /** @param {number} id */
-      remove: async (id) => {
+      remove: async (id: number) => {
         const window = windows.find((candidate) =>
           candidate.tabs.some((tab) => tab.id === id)
         );
@@ -460,8 +572,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
     },
     tabGroups: {
       TAB_GROUP_ID_NONE: -1,
-      /** @param {number} groupId @param {{ windowId: number, index: number }} options */
-      move: async (groupId, options) => {
+      move: async (groupId: number, options: MoveOptions) => {
         groupsMoved.push(groupId);
         return move(
           windows
@@ -476,8 +587,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
       onFocusChanged: noopEvent,
       getAll: async () => windows,
       getLastFocused: async () => windows[0],
-      /** @param {number} id @param {Partial<MockWindow>} options */
-      update: async (id, options) => {
+      update: async (id: number, options: Partial<MockWindow>) => {
         updates.push({ id, ...options });
         const window = windows.find((candidate) => candidate.id === id);
         assert.ok(window);
@@ -498,10 +608,14 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
         }
         Object.assign(window, options);
       },
-      /** @param {Bounds & { tabId?: number, incognito?: boolean, focused?: boolean }} options */
-      create: async (options) => {
-        /** @type {MockWindow} */
-        const window = {
+      create: async (
+        options: Bounds & {
+          tabId?: number;
+          incognito?: boolean;
+          focused?: boolean;
+        }
+      ) => {
+        const window: MockWindow = {
           id: Math.max(...windows.map((candidate) => candidate.id)) + 1,
           left: options.left,
           top: options.top,
@@ -530,8 +644,15 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
         return window;
       },
     },
-    runtime: { onMessage: noopEvent },
-    storage: { session: { get: async () => ({}), set: async () => {} } },
+    runtime: { onMessage: noopEvent, onStartup: noopEvent },
+    storage: {
+      session: { get: async () => ({}), set: async () => {} },
+      local: {
+        get: async () => ({}),
+        set: async () => {},
+        setAccessLevel: async () => {},
+      },
+    },
     system: { display: { getInfo: async () => displays } },
   };
   Reflect.set(globalThis, 'chrome', browserApi);
@@ -631,7 +752,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
     true
   );
   const privateSnapshot = structuredClone(privateWindow);
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
   await flush();
   normalWindow.focused = false;
   receiveCommand('rearrange-tabs');
@@ -673,8 +794,7 @@ test('rearranging and directional moves preserve groups, fullscreen placement, a
     makeTab(3, false, 8),
     makeTab(4),
   ]);
-  /** @param {string} command */
-  const moveTab = async (command) => {
+  const moveTab = async (command: string) => {
     receiveCommand(command);
     await flush();
   };
