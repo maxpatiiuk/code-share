@@ -64,7 +64,7 @@
 
     const stub = makeStub(title, newOptions);
     queue.push(stub);
-    timeout ??= setTimeout(flushQueue, maxSnoozePeriod);
+    timeout ??= window.setTimeout(flushQueue, maxSnoozePeriod);
     return stub;
   }
   Object.assign(ProxyNotification, NativeNotification);

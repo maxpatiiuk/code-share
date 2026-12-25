@@ -46,7 +46,7 @@ Create `src/ui/rules.js` (not checked into git):
 
 ```js
 /**
- * @import { RuleNode } from './types';
+ * @import { RuleNode } from './types.js';
  */
 
 // Example: GitHub navigation with reusable repo structure

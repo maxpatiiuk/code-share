@@ -1,9 +1,12 @@
 {
   "type": "module",
   "scripts": {
-    "test": "node --test \"scripts/*.test.ts\""
+    "test": "node --test \"scripts/*.test.ts\"",
+    "typecheck": "tsc"
   },
   "devDependencies": {
-    "@types/chrome": "^0.1.36"
+    "@types/chrome": "^0.1.36",
+    "@types/node": "^24.10.2",
+    "typescript": "^7.1.2"
   }
 }

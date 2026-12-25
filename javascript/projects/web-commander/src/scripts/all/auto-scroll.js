@@ -59,7 +59,7 @@
     controlOverlay.style.top = y - overlaySize / 2 + 'px';
     controlOverlay.style.width = overlaySize + 'px';
     controlOverlay.style.height = overlaySize + 'px';
-    controlOverlay.style.zIndex = 9999;
+    controlOverlay.style.zIndex = '9999';
     controlOverlay.style.margin = '0';
     controlOverlay.style.padding = '0';
     controlOverlay.style.display = 'grid';
@@ -248,7 +248,11 @@
   function onMouseDown(e) {
     // If already in auto-scroll mode and the click is not on the overlay, toggle off.
     if (isAutoScrolling) {
-      if (controlOverlay && e.target?.closest('#scroll-control-overlay')) {
+      if (
+        controlOverlay &&
+        e.target instanceof Element &&
+        e.target.closest('#scroll-control-overlay')
+      ) {
         // If clicking inside the overlay, let mouseup handle it.
         return;
       }
@@ -373,10 +377,10 @@
     // Only act if the event wasn't already prevented and our flag is on.
     if (!event.defaultPrevented) {
       if (isAutoScrolling) {
-        if (controlOverlay?.contains(event.target)) {
+        if (event.target instanceof Node && controlOverlay?.contains(event.target)) {
           event.preventDefault();
           event.stopPropagation();
-          event.target.click();
+          if (event.target instanceof HTMLElement) event.target.click();
         } else {
           event.preventDefault();
           event.stopPropagation();
@@ -387,7 +391,7 @@
         return;
       } else if (
         isInteractiveClick(event) ||
-        window.getSelection?.().toString()
+        window.getSelection()?.toString()
       ) {
         return;
       } else {
@@ -444,6 +448,7 @@
 
   // Finds the nearest scrollable element under the given (x, y) mouse position.
   // If that element is at the edge, it attempts to locate a parent scrollable container.
+  /** @param {number} x @param {number} y */
   function findNearestScrollableElement(
     x,
     y,

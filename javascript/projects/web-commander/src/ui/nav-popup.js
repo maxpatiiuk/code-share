@@ -174,11 +174,15 @@
     const path = [];
 
     for (let index = 0; index < inputValue.length; ++index) {
-      const char = inputValue[index];
-      if (tree.children !== undefined && Object.hasOwn(tree.children, char)) {
-        if (tree !== rules) path.push(tree);
-        tree = tree.children[char];
-      } else break;
+      const char = inputValue.charAt(index);
+      /** @type {RuleNode | undefined} */
+      const next =
+        tree.children && Object.hasOwn(tree.children, char)
+          ? tree.children[char]
+          : undefined;
+      if (!next) break;
+      if (tree !== rules) path.push(tree);
+      tree = next;
       if (index === inputValue.length - 1) {
         path.push(tree);
         /** @type {string[]} */
@@ -248,15 +252,15 @@
         const lastPartIndex = result.labelParts.findLastIndex(
           (part) => part !== ''
         );
-        for (let index = 0; index < result.labelParts.length; ++index) {
-          const part = result.labelParts[index];
+        for (const [index, part] of result.labelParts.entries()) {
           const span = document.createElement('span');
           span.textContent = trimNoise(
             part,
             index === lastPartIndex,
             index === firstPartIndex
           );
-          span.style.color = urlPartColors[index % urlPartColors.length];
+          const color = urlPartColors[index % urlPartColors.length];
+          if (color !== undefined) span.style.color = color;
           resultContainer.append(span);
         }
         preview.append(resultContainer);

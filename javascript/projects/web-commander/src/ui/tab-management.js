@@ -5,6 +5,7 @@ export const displayOrder = [
 ];
 
 /** @typedef {{ recent: number[], cycle: number[] | undefined, current: number | undefined }} TabHistory */
+/** @typedef {chrome.tabs.Tab & { id: number }} IdentifiedTab */
 /** @typedef {'left' | 'down' | 'up' | 'right'} Direction */
 /** @typedef {{ left?: number, top?: number, width?: number, height?: number }} Rectangle */
 
@@ -72,7 +73,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
         windowTypes: ['normal'],
       }));
     const foreground = source.tabs?.find((candidate) => candidate.active);
-    if (foreground?.id === undefined) {
+    if (!foreground || !hasTabId(foreground)) {
       throw new Error('Web Commander: tab command needs an active browser tab.');
     }
 
@@ -139,9 +140,13 @@ async function saveHistory() {
 }
 
 async function restoreHistory() {
+  /** @type {Promise<{ tabHistory?: TabHistory }>} */
+  const session = chrome.storage.session.get('tabHistory');
+  /** @type {Promise<{ recentTabIds?: number[] }>} */
+  const local = chrome.storage.local.get('recentTabIds');
   const [{ tabHistory }, { recentTabIds = [] }, tabs] = await Promise.all([
-    chrome.storage.session.get('tabHistory'),
-    chrome.storage.local.get('recentTabIds'),
+    session,
+    local,
     chrome.tabs.query({}),
     chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' }),
   ]);
@@ -185,12 +190,13 @@ async function cycleTabs(tabId, incognito, direction) {
 
 /** @param {number} tabId */
 async function activateTab(tabId) {
-  history.current = tabId;
   const tab = await chrome.tabs.update(tabId, { active: true });
+  if (!tab) throw new Error('Web Commander: Chrome did not activate the tab.');
+  history.current = tabId;
   await chrome.windows.update(tab.windowId, { focused: true });
 }
 
-/** @param {chrome.tabs.Tab} tab @param {chrome.windows.Window[]} windows @param {Direction} direction @param {boolean} betweenWindows */
+/** @param {IdentifiedTab} tab @param {chrome.windows.Window[]} windows @param {Direction} direction @param {boolean} betweenWindows */
 async function moveCurrentTab(tab, windows, direction, betweenWindows) {
   const source = windows.find((window) => window.id === tab.windowId);
   if (!source) return;
@@ -227,7 +233,7 @@ async function moveCurrentTab(tab, windows, direction, betweenWindows) {
     )?.display;
     if (!display) continue;
     if (isGrouped(tab)) await chrome.tabs.ungroup(tab.id);
-    const window = await chrome.windows.create({
+    const window = await createWindow({
       tabId: tab.id,
       incognito: tab.incognito,
       focused: true,
@@ -238,8 +244,9 @@ async function moveCurrentTab(tab, windows, direction, betweenWindows) {
   }
 }
 
-/** @param {chrome.tabs.Tab} tab @param {chrome.windows.Window} window @param {number} step */
+/** @param {IdentifiedTab} tab @param {chrome.windows.Window} window @param {number} step */
 async function moveWithinWindow(tab, window, step) {
+  /** @type {chrome.tabs.Tab[]} */
   const tabs = window.tabs ?? [];
   const index = tabs.findIndex((candidate) => candidate.id === tab.id);
   let targetIndex = index + step;
@@ -298,7 +305,7 @@ async function selectVsCodeTab(windows, index) {
 export async function rearrangeTabs(windows, displays) {
   const firstDisplay = displays[0];
   if (!firstDisplay) return;
-  const tabs = windows.flatMap((window) => window.tabs ?? []);
+  const tabs = windows.flatMap((window) => window.tabs ?? []).filter(hasTabId);
   const codeTabs = tabs.filter(
     (tab) => !tab.pinned && isVsCodeTab(tab) && !isGrouped(tab)
   );
@@ -313,7 +320,7 @@ export async function rearrangeTabs(windows, displays) {
       : undefined;
 
   if (!browser && browsingTabs.length > 0) {
-    browser = await chrome.windows.create({
+    browser = await createWindow({
       incognito: browsingTabs[0]?.incognito,
       focused: true,
       ...firstDisplay.workArea,
@@ -321,9 +328,9 @@ export async function rearrangeTabs(windows, displays) {
   }
   if (browser) {
     const placeholders =
-      browser.tabs?.filter(
-        (tab) => !tabs.some((original) => original.id === tab.id)
-      ) ?? [];
+      browser.tabs
+        ?.filter(hasTabId)
+        .filter((tab) => !tabs.some((original) => original.id === tab.id)) ?? [];
     const movedGroups = new Set();
     for (const tab of browsingTabs) {
       if (tab.windowId === browser.id) continue;
@@ -350,13 +357,13 @@ export async function rearrangeTabs(windows, displays) {
   const candidates = windows.filter(
     (window) =>
       window.id !== browser?.id &&
-      window.tabs?.some((tab) => codeTabs.includes(tab))
+      window.tabs?.some((tab) => hasTabId(tab) && codeTabs.includes(tab))
   );
   const count = Math.min(
     codeTabs.length,
     freeDisplays.length || Math.max(1, candidates.length)
   );
-  /** @type {{ window: chrome.windows.Window, display: chrome.system.display.DisplayUnitInfo, anchor: chrome.tabs.Tab }[]} */
+  /** @type {{ window: chrome.windows.Window, display: chrome.system.display.DisplayUnitInfo, anchor: IdentifiedTab }[]} */
   const destinations = [];
   const reserved = new Set();
   for (let index = 0; index < count; index += 1) {
@@ -375,7 +382,7 @@ export async function rearrangeTabs(windows, displays) {
       const anchor = codeTabs.find((tab) => !reserved.has(tab.id));
       if (!anchor) break;
       reserved.add(anchor.id);
-      const window = await chrome.windows.create({
+      const window = await createWindow({
         tabId: anchor.id,
         incognito: anchor.incognito,
         focused: true,
@@ -399,6 +406,11 @@ export async function rearrangeTabs(windows, displays) {
   }
 }
 
+/** @param {chrome.tabs.Tab} tab @returns {tab is IdentifiedTab} */
+function hasTabId(tab) {
+  return tab.id !== undefined;
+}
+
 /** @param {chrome.tabs.Tab} tab */
 function isVsCodeTab(tab) {
   const url = tab.pendingUrl ?? tab.url;
@@ -415,9 +427,19 @@ function isGrouped(tab) {
   );
 }
 
+/** @param {chrome.windows.CreateData} options */
+async function createWindow(options) {
+  const window = await chrome.windows.create(options);
+  if (!window) throw new Error('Web Commander: Chrome did not create a window.');
+  return window;
+}
+
 /** @param {chrome.windows.Window} window */
 async function enterFullscreen(window) {
   if (window.state === 'fullscreen') return;
+  if (window.id === undefined) {
+    throw new Error('Web Commander: fullscreen requires a window ID.');
+  }
   await chrome.windows.update(window.id, { focused: true });
   await chrome.windows.update(window.id, { state: 'fullscreen' });
 }

@@ -13,13 +13,16 @@
   }
 
   // Listen for children changes at most once per second
+  /** @param {Element} element @param {() => void} callback */
   function handleChange(element, callback) {
     const observer = new MutationObserver(throttle(callback, 1000));
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
   }
 
+  /** @param {() => void} callback @param {number} wait */
   function throttle(callback, wait) {
+    /** @type {number | undefined} */
     let timeout;
     let previousTimestamp = 0;
 
@@ -39,11 +42,13 @@
         }
         previousTimestamp = now;
         callback();
-      } else if (timeout === undefined) timeout = setTimeout(later, remaining);
+      } else if (timeout === undefined)
+        timeout = window.setTimeout(later, remaining);
     };
   }
 
   // Update overtime hours on table change
+  /** @param {Element} table */
   function watchTable(table) {
     handleChange(table, update.bind(undefined, table));
     addStyle(`
@@ -53,36 +58,41 @@
         `);
   }
 
+  /** @param {string} css */
   function addStyle(css) {
     const id = 'compute-overtime-hours';
-    const style =
-      document.getElementById(id) ||
-      (function () {
-        const style = document.createElement('style');
-        style.type = 'text/css';
-        style.id = id;
-        document.head.appendChild(style);
-        return style;
-      })();
+    let style = document.getElementById(id);
+    if (!style) {
+      style = document.createElement('style');
+      style.id = id;
+      document.head.appendChild(style);
+    }
+    if (!(style instanceof HTMLStyleElement) || !style.sheet) {
+      throw new Error('Could not load the overtime stylesheet.');
+    }
     const sheet = style.sheet;
-    sheet.insertRule(css, (sheet.rules || sheet.cssRules || []).length);
+    sheet.insertRule(css, sheet.cssRules.length);
   }
 
   const baseHours = 8;
   const weekDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
   // Update overtime hours
+  /** @param {Element} table */
   function update(table) {
     let daysPassed = 0;
-    const cells = Array.from(table.querySelectorAll('tr.totals th'));
+    const cells = Array.from(table.querySelectorAll('tr.totals th')).filter(
+      (cell) => cell instanceof HTMLTableCellElement
+    );
 
     cells.forEach((totalCell, index, { length }) => {
       const hours = Number.parseFloat(totalCell.textContent);
 
-      const rawDayOfWeek = table.querySelector(
+      const header = table.querySelector(
         `thead th:nth-child(${index + 1})`
-      ).textContent;
-      const isWeekDay = weekDays.some((day) => rawDayOfWeek.includes(day));
+      );
+      if (!header) throw new Error('Could not find the overtime column header.');
+      const isWeekDay = weekDays.some((day) => header.textContent.includes(day));
       if (isWeekDay && hours !== 0) daysPassed += 1;
 
       const isTotalColumn = index + 1 === length;

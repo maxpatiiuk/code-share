@@ -1,7 +1,7 @@
 {
-  "include": ["src"],
+  "include": ["src", "scripts"],
   "compilerOptions": {
-    "allowJs": true,
+    "checkJs": true,
     "allowUnreachableCode": false,
     "noImplicitOverride": true,
     "noImplicitReturns": true,
@@ -10,19 +10,13 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "module": "nodenext",
-    "moduleResolution": "nodenext",
     "noUncheckedSideEffectImports": true,
     "resolveJsonModule": true,
-    "types": ["chrome"],
-    "declaration": true,
-    "noEmitOnError": true,
+    "types": ["chrome", "node"],
     "noEmit": true,
-    "esModuleInterop": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "experimentalDecorators": true,
     "lib": ["esnext", "dom"],
-    "libReplacement": false,
     "target": "esnext",
     "skipLibCheck": true
   }

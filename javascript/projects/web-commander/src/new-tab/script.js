@@ -10,11 +10,11 @@ const numberFormatter = new Intl.NumberFormat(undefined, {
   minimumFractionDigits: fractionDigits,
 });
 
-const content = document.getElementById('new-tab-content');
-const main = document.querySelector('main');
-const verticalFilled = main.querySelector('.vertical-filled');
-const horizontalFilled = main.querySelector('.horizontal-filled');
-const counter = main.querySelector('h1');
+const content = getRequiredElement('#new-tab-content');
+const main = getRequiredElement('main');
+const verticalFilled = getRequiredElement('.vertical-filled', main);
+const horizontalFilled = getRequiredElement('.horizontal-filled', main);
+const counter = getRequiredElement('h1', main);
 main.style.setProperty('--minimum-lifetime', String(minimumLifetime));
 
 /*
@@ -34,6 +34,7 @@ function updateProgress() {
   counter.textContent = numberFormatter.format(numericProgress);
 }
 
+/** @returns {[number, number]} */
 function computeProgress() {
   const now = new Date();
 
@@ -115,7 +116,8 @@ function getTextarea() {
   clearInterval(progressInterval);
   return textarea;
 }
-let textarea = undefined;
+/** @type {HTMLTextAreaElement | undefined} */
+let textarea;
 
 document.body.addEventListener('dblclick', getTextarea);
 
@@ -128,7 +130,7 @@ const observer = new MutationObserver((mutations) => {
   );
   if (!mutation) return;
   const node = mutation.addedNodes?.[0];
-  if (node?.textContent.trim() === '' && node.outerHTML === undefined) return;
+  if (node?.textContent?.trim() === '' && !(node instanceof Element)) return;
 
   observer.disconnect();
   document.body.classList.remove('default-content');
@@ -151,3 +153,12 @@ observer.observe(content, {
   subtree: true,
   attributes: true,
 });
+
+/** @param {string} selector @param {ParentNode} root */
+function getRequiredElement(selector, root = document) {
+  const element = root.querySelector(selector);
+  if (!(element instanceof HTMLElement)) {
+    throw new Error(`Web Commander: missing new tab element ${selector}.`);
+  }
+  return element;
+}

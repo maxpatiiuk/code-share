@@ -45,10 +45,11 @@
     if (e.defaultPrevented) return;
 
     // Find the nearest anchor in the composed path.
+    const closest = e.target instanceof Element && e.target.closest('a[href]');
     const anchor =
-      e.target.closest?.('a[href]') ||
-      e.composedPath?.().find?.((n) => n?.href);
-
+      closest instanceof HTMLAnchorElement
+        ? closest
+        : e.composedPath().find((node) => node instanceof HTMLAnchorElement);
     if (!anchor) return;
 
     const finalUrl = extractOriginalUrl(anchor.href);

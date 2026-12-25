@@ -8,9 +8,7 @@
     '.message-actions-hover-boundary',
   ];
 
-  /**
-   * @param  {...unknown} args
-   */
+  /** @param {Parameters<typeof originalScrollIntoView>} args */
   Element.prototype.scrollIntoView = function (...args) {
     const isBlocked = BLOCKED_SELECTORS.some((selector) => {
       if (selector.startsWith('.')) {
