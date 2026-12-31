@@ -3,6 +3,7 @@
   "name": "Web Commander",
   "version": "1.0.0",
   "description": "Personal keyboard navigation, website customizations, and a New Tab scratchpad.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1mLVytsliKVsrLYeoTA9W+gvoeQJNQm/Y6xUlHs73cggDIFem02fdFrL41SEH1h1r25p0eKNAzSK1K2zoRYERz1Yn3BPLST2oJWXrydJeZaIZgEiEhzhyIPk6nZ7S4905vHfnzSeLXBe9paynxJH3H0hlRZmDOHGXRHyZcyQ7QVBn2kd3o7pFgpxulf8rgUI5tYLMcpPE/0m4FwOSr8UC1zx0q6V5FmaqfUOYQIjEWggRgjcjKkuVyPHa7c889m7iCpE4XyA/bY/8uaZ/iliHwFI7rjQG/1LZwiusPIVRrHt8uLTDWkwWnCgMgzzhr7nMn2/QDrjNQUqI/v4ExPaIQIDAQAB",
   "permissions": [
     "scripting",
     "storage",
