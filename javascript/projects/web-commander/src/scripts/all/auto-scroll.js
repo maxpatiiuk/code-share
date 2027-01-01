@@ -47,10 +47,10 @@
 
   /**
    * Create the square overlay with a 3x3 grid of buttons.
-   * @param {number} x
-   * @param {number} y
+   * @param {MouseEvent} event
    */
-  function createControlOverlay(x, y) {
+  function createControlOverlay(event) {
+    const { clientX: x, clientY: y } = event;
     controlOverlay = document.createElement('dialog');
     controlOverlay.id = 'scroll-control-overlay';
     controlOverlay.style.inset = 'auto';
@@ -200,13 +200,43 @@
 
       shadowRoot.append(btn);
     });
-    document.body.appendChild(controlOverlay);
     controlOverlay.popover = 'manual';
-    controlOverlay.showPopover();
-    controlOverlayRect = controlOverlay.getBoundingClientRect();
+    // A popover paints above a modal but remains inert outside its subtree.
+    mountOverlay(controlOverlay, getOverlayHost(event));
+    document.addEventListener('toggle', onDialogToggle, true);
+  }
+
+  /** @param {MouseEvent} [event] */
+  function getOverlayHost(event) {
+    for (const node of event?.composedPath() ?? []) {
+      if (node instanceof HTMLDialogElement && node.matches(':modal')) return node;
+    }
+    const modals = document.querySelectorAll('dialog:modal');
+    return modals[modals.length - 1] ?? document.body;
+  }
+
+  /** @param {HTMLDialogElement} overlay @param {Element} host */
+  function mountOverlay(overlay, host) {
+    host.append(overlay);
+    overlay.showPopover();
+    controlOverlayRect = overlay.getBoundingClientRect();
+    needsRetarget = true;
+  }
+
+  /** @param {Event} event */
+  function onDialogToggle({ target }) {
+    if (
+      controlOverlay &&
+      target instanceof HTMLDialogElement &&
+      target !== controlOverlay.parentElement &&
+      target.matches(':modal')
+    ) {
+      mountOverlay(controlOverlay, target);
+    }
   }
 
   function removeControlOverlay() {
+    document.removeEventListener('toggle', onDialogToggle, true);
     if (controlOverlay) {
       controlOverlay.remove();
       controlOverlay = null;
@@ -270,10 +300,9 @@
     currentX = e.clientX;
     currentY = e.clientY;
     scrollTarget = null;
-    needsRetarget = true;
     lastRetargetX = currentX;
     lastRetargetY = currentY;
-    createControlOverlay(e.clientX, e.clientY);
+    createControlOverlay(e);
     document.addEventListener('mousemove', onMouseMove, { passive: true });
     scrollRaf = requestAnimationFrame(stepScroll);
   }
@@ -321,6 +350,14 @@
    */
   function stepScroll(timestamp) {
     if (!isAutoScrolling) return;
+    const host = controlOverlay?.parentElement;
+    if (!controlOverlay || !host) {
+      endAutoScrollMode();
+      return;
+    }
+    if (!host.isConnected || (host instanceof HTMLDialogElement && !host.open)) {
+      mountOverlay(controlOverlay, getOverlayHost());
+    }
     if (!lastFrameTime) lastFrameTime = timestamp;
     const dt = Math.min(timestamp - lastFrameTime, 64);
     lastFrameTime = timestamp;
@@ -347,8 +384,10 @@
           Math.max(1, Math.hypot(dx, dy) / scrollReferenceDistance) **
             (scrollExponent - 1) *
           (dt / 16);
-        setScrollTop(el, el.scrollTop + dy * factor);
-        el.scrollLeft += dx * factor;
+        const top = el.scrollTop + dy * factor;
+        const left = dx === 0 ? undefined : el.scrollLeft + dx * factor;
+        setScrollTop(el, top);
+        if (left !== undefined) el.scrollLeft = left;
         scrollTarget = el;
       }
     }
